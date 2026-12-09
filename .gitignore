@@ -1,0 +1,11 @@
+*.jpg
+*.png
+*.docx
+*.xlsx
+figures/
+manuscript_files/
+.Rhistory
+.Rproj.user/
+.Rdata
+*.csv
+*.fasta

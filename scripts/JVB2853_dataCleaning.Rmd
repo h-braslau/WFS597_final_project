@@ -1,0 +1,1532 @@
+---
+title: "JV_streamCLIMES_esvs_cleaning"
+output: html_document
+date: "2026-11-11"
+author: "Hannah Braslau - with sourced data from Kierstyn Higgins and Chelsea Smith (https://github.com/dcallen/StreamCLIMES/blob/main/metabarcoding/Code/metabarcoding_water_edna_data_cleaning.R)"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+SOURCES
+```{r}
+#https://github.com/dcallen/StreamCLIMES/blob/main/metabarcoding/Code/metabarcoding_water_edna_data_cleaning.R
+#https://docs.google.com/presentation/d/1N55PLqfDs9zo083kWOJj5ArjjppN7IMy/edit?slide=id.p4#slide=id.p4 
+```
+
+#set Working Directory
+```{r}
+setwd("~/Documents/Documents - Hannah MacBook Air/Penn State/year2/rep_data_sci/JV-StreamCLIMES_ESV")
+```
+
+#Load packages
+```{r}
+library(readr)
+library(tidyverse)
+library(readxl)
+library(dplyr)
+library(worrms)
+```
+
+
+##import read data from JV2853##
+
+```{r}
+BR5_taxonomy_imported <- read_csv("data/rawData/read_data/JVB2853-BR5-read-data.csv")
+COIF230_taxonomy_imported <- read_csv("data/rawData/read_data/JVB2853-COIF230-read-data.csv")
+UNICOI_taxonomy_imported <- read_csv("data/rawData/read_data/JVB2853-UniCOI-read-data.csv")
+
+```
+
+#pivot data from wide to long (each read is now its own row)
+```{r}
+BR5_2853_long <- pivot_longer(BR5_taxonomy_imported, cols = c('S077427.1':'S077363.0'),
+                              names_to = "Sample_ID", values_to = "Reads")
+COIF230_2853_long <- pivot_longer(COIF230_taxonomy_imported, cols = c('S077426.1':'S077365.0'),
+                              names_to = "Sample_ID", values_to = "Reads")
+UNICOI_2853_long <- pivot_longer(UNICOI_taxonomy_imported, cols = c('S077427.1':'S077364.0'),
+                              names_to = "Sample_ID", values_to = "Reads")
+  
+```
+
+#reads/pools metadata
+##read in csv with what pools match which barcodes
+```{r}
+JVB2853_pools <- read_csv("data/rawData/JVB2853-samples.csv")
+```
+
+##read in csv with what sites match which pools
+```{r}
+JVB2853_sitestopools <- read_csv("data/rawData/Pooled_samples_to_siteIDs_spreadsheet.xlsx_Pool_ID.csv")
+JVB2853_sitestopools$Pool_number <- as.character(JVB2853_sitestopools$Pool_number)
+```
+
+#join pools with site names (JVB2853_pools + JVB2853_sitestopools) "ClientSampleId" = Pool_ID
+```{r}
+JVB2853_samples <- left_join(JVB2853_pools, JVB2853_sitestopools,  by = c("ClientSampleId" = "Pool_ID" )) %>%
+  rename("Site_ID" = "Description" ) %>%
+  rename("Pool_ID" = "ClientSampleId") %>%
+  relocate("Site_ID", .after = "Pool_ID")
+
+#remove pools where pool is NA becuase these were pools that had errors in pooling
+JVB2853_samples <- JVB2853_samples %>%
+  filter(!is.na(Site_ID))
+
+#add column where SampleID has .1 added on the end to match the column names in the read data
+JVB2853_samples$SN_1 <- paste(JVB2853_samples$SampleId, 1, sep = ".")
+
+```
+
+##BR5 - merge site info with long reads and filter out 0 reads
+```{r}
+##join longer form data to the samples df on Sample_ID = SN_1
+BR5_2853_long_withsites <- left_join(BR5_2853_long, JVB2853_samples, by = c("Sample_ID" = "SN_1"))
+
+#remove all 0 reads
+hits_BR5_2853_long_withsites <- BR5_2853_long_withsites %>%
+  filter(Reads > 0)
+```
+
+##COIF230 - merge site info with long reads and filter out 0 reads
+```{r}
+##join longer form data to the samples df on Sample_ID = SN_1
+COIF230_2853_long_withsites <- left_join(COIF230_2853_long, JVB2853_samples, by = c("Sample_ID" = "SN_1"))
+
+#remove all 0 reads
+hits_COIF230_2853_long_withsites <- COIF230_2853_long_withsites %>%
+  filter(Reads > 0)
+```
+
+##UNICOI - merge site info with long reads and filter out 0 reads
+```{r}
+##join longer form data to the samples df on Sample_ID = SN_1
+UNICOI_2853_long_withsites <- left_join(UNICOI_2853_long, JVB2853_samples, by = c("Sample_ID" = "SN_1"))
+
+#remove all 0 reads
+hits_UNICOI_2853_long_withsites <- UNICOI_2853_long_withsites %>%
+  filter(Reads > 0)
+```
+
+#DATA CLEANING ###############################################
+
+###import merrit and cummings file from Chelsea
+```{r}
+#import taxa sheet
+Taxa_list <- read_csv("data/taxa_list_lowestid.csv")
+str(Taxa_list)
+#remove duplicates and big 5 orders (the fully aquatic orders)
+Taxa_list_reduced <- Taxa_list[!duplicated(Taxa_list),]
+
+Taxa_list_reduced <- Taxa_list_reduced%>%
+  filter(!Order %in% c("Ephemeroptera", "Plecoptera", "Trichoptera", "Odonata","Megaloptera"))%>%
+  na.omit()
+
+#add a column into taxa list that pastes genus and species together for matches with the JV data
+Taxa_list <- Taxa_list %>%
+  mutate(genus_species = paste(Genus, Species))
+```
+
+#BR5 ###############################################
+##Filter matches >85%, then >=90 Family, >=95 Genus, and >=98 Species (elbrecht et al 2017)
+```{r}
+JVB2853_BR5_filtered <- hits_BR5_2853_long_withsites%>%
+  filter(is.na(Family) & is.na(Genus) & is.na(Species) & `% match`>=85 |
+           is.na(Genus) & is.na(Species) & `% match`>=90 |
+           is.na(Species) & `% match`>=95 |
+           !is.na(Species) & `% match`>=98)
+```
+
+##Add a column for row id that can be used later on to elimanate non matches so each row has a unique identifier
+```{r}
+JVB2853_BR5_filtered <- JVB2853_BR5_filtered %>%
+  mutate(row_id = row_number()) %>%
+  relocate(row_id)   # puts it as the first column
+```
+
+##filter for phylum present in Thorp and Covich
+```{r}
+thorpcovich_phyla <- c("Arthropoda", "Protozoa", "Porifera", "Turbellaria", "Nemertea", "Gastrotricha", "Rotifera", "Nematoda", "Nematomorpha", "Mollusca", "Annelida", "Bryozoa", "Tardigrada") 
+
+JVB2853_BR5_thorpcovich <- JVB2853_BR5_filtered %>%
+  filter(Phylum %in% thorpcovich_phyla) 
+```
+
+#filter for aquatic taxa
+
+##fully aquatic insect taxa
+```{r}
+fullyaquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera")
+
+BR5fully_aquatic_insects <- JVB2853_BR5_thorpcovich %>%
+  filter(Order %in% fullyaquatic_orders )
+
+```
+##check against chelsea's list of aquatic insect taxa ()
+###there are some genera in which merrit lists specific species are aquatic and others are not, however the exact species which are aquatic are not listed. In this case read with genera which fall into this category (aquatic_level = species but species = NA), will be kept to avoid over filtering out potentially aquatic taxa
+```{r}
+#create dataframe for each order in chelsea's list
+
+###Hemiptera###
+hemiptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Hemiptera")
+#family that are fully aquatic (there are no family that only have certain genera that are aquatic)
+Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  distinct(Family)
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hemiptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hemiptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hemiptera_BR5 <- filter(hemiptera_notcleaned_BR5, Family %in% hemiptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hemiptera_BR5 <- filter(hemiptera_notcleaned_BR5, Genus %in% hemiptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hemiptera_BR5 <- hemiptera_notcleaned_BR5 %>%
+  filter(Species %in% hemiptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hemiptera_BR5 <- hemiptera_notcleaned_BR5 %>%
+  filter(Genus %in% hemiptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hemiptera2_BR5 <- hemiptera_notcleaned_BR5 %>%
+  filter(Genus %in% (hemiptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Neuroptera###
+neuroptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Neuroptera")
+#there is only one aquatic genera
+Taxa_list %>%
+  filter(Order == "Neuroptera") %>%
+  distinct(Family)
+
+all_aquatictaxa_neuroptera_BR5 <- filter(neuroptera_notcleaned_BR5, Family == "Sisyridae")
+
+####Lepidoptera###
+
+lepidoptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Lepidoptera")
+
+#family that are fully aquatic
+lepidoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+lepidoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+lepidoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_lepidoptera_BR5 <- filter(lepidoptera_notcleaned_BR5, Family %in% lepidoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_lepidoptera_BR5 <- filter(lepidoptera_notcleaned_BR5, Genus %in% lepidoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_lepidoptera_BR5 <- lepidoptera_notcleaned_BR5 %>%
+  filter(Species %in% lepidoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_lepidoptera_BR5 <- lepidoptera_notcleaned_BR5 %>%
+  filter(Genus %in% lepidoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_lepidoptera2_BR5 <- lepidoptera_notcleaned_BR5 %>%
+  filter(Genus %in% (lepidoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Coleoptera###
+
+coleoptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Coleoptera")
+
+#family that are fully aquatic
+coleoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+coleoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+coleoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_coleoptera_BR5 <- filter(coleoptera_notcleaned_BR5, Family %in% coleoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_coleoptera_BR5 <- filter(coleoptera_notcleaned_BR5, Genus %in% coleoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_coleoptera_BR5 <- coleoptera_notcleaned_BR5 %>%
+  filter(Species %in% coleoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_coleoptera_BR5 <- coleoptera_notcleaned_BR5 %>%
+  filter(Genus %in% coleoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_coleoptera2_BR5 <- coleoptera_notcleaned_BR5 %>%
+  filter(Genus %in% (coleoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Diptera###
+diptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Diptera")
+
+#family that are fully aquatic
+diptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+diptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+diptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_diptera_BR5 <- filter(diptera_notcleaned_BR5, Family %in% diptera_Taxa_list_aquaticfam$Family)
+aquaticgen_diptera_BR5 <- filter(diptera_notcleaned_BR5, Genus %in% diptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_diptera_BR5 <- diptera_notcleaned_BR5 %>%
+  filter(Species %in% diptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_diptera_BR5 <- diptera_notcleaned_BR5 %>%
+  filter(Genus %in% diptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_diptera2_BR5 <- diptera_notcleaned_BR5 %>%
+  filter(Genus %in% (diptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Hymenoptera###
+hymenoptera_notcleaned_BR5 <- filter(JVB2853_BR5_thorpcovich, Order == "Hymenoptera")
+
+#family that are fully aquatic
+hymenoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hymenoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hymenoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hymenoptera_BR5 <- filter(hymenoptera_notcleaned_BR5, Family %in% hymenoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hymenoptera_BR5 <- filter(hymenoptera_notcleaned_BR5, Genus %in% hymenoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hymenoptera_BR5 <- hymenoptera_notcleaned_BR5 %>%
+  filter(Species %in% hymenoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hymenoptera_BR5 <- hymenoptera_notcleaned_BR5 %>%
+  filter(Genus %in% hymenoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hymenoptera2_BR5 <- hymenoptera_notcleaned_BR5 %>%
+  filter(Genus %in% (hymenoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+```
+
+###consolidate filtered samples into one dataframe per order
+
+```{r}
+#Hemiptera
+aquatic_hemiptera_BR5 <- bind_rows(aquaticfam_hemiptera_BR5, aquaticgen_hemiptera_BR5, aquaticsp_hemiptera_BR5, aquatic_genus_somesp_hemiptera_BR5, aquatic_genus_somesp_hemiptera2_BR5)
+
+#Neuroptera
+aquatic_neuroptera_BR5 <- all_aquatictaxa_neuroptera_BR5
+
+#Lepidoptera
+aquatic_lepidoptera_BR5 <- bind_rows(aquaticfam_lepidoptera_BR5, aquaticgen_lepidoptera_BR5, aquaticsp_lepidoptera_BR5, aquatic_genus_somesp_lepidoptera_BR5, aquatic_genus_somesp_lepidoptera2_BR5)
+
+#Coleoptera
+aquatic_coleoptera_BR5 <- bind_rows(aquaticfam_coleoptera_BR5, aquaticgen_coleoptera_BR5, aquaticsp_coleoptera_BR5, aquatic_genus_somesp_coleoptera_BR5, aquatic_genus_somesp_coleoptera2_BR5)
+
+#Diptera
+aquatic_diptera_BR5 <- bind_rows(aquaticfam_diptera_BR5, aquaticgen_diptera_BR5, aquaticsp_diptera_BR5, aquatic_genus_somesp_diptera_BR5, aquatic_genus_somesp_diptera2_BR5,)
+
+
+#Hymenoptera
+aquatic_hymenoptera_BR5 <- bind_rows(aquaticfam_hymenoptera_BR5, aquaticgen_hymenoptera_BR5, aquaticsp_hymenoptera_BR5, aquatic_genus_somesp_hymenoptera_BR5, aquatic_genus_somesp_hymenoptera2_BR5)
+
+
+aquatic_insects_BR5 <- bind_rows(aquatic_hemiptera_BR5, aquatic_neuroptera_BR5,  aquatic_lepidoptera_BR5, aquatic_coleoptera_BR5, aquatic_diptera_BR5, aquatic_hymenoptera_BR5, BR5fully_aquatic_insects)
+```
+
+##what was filtered out of the dataset that falls within the aquatic insect orders
+###there are 756 rows in the aquatic insect br5 and 349 rows removed - presumably terresterial taxa
+```{r}
+aquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera", "Hemiptera", "Neuroptera", "Lepidoptera", "Coleoptera", "Diptera", "Hymenoptera")
+terr_insect_taxa_BR5 <- anti_join(JVB2853_BR5_filtered, aquatic_insects_BR5, by = "row_id" ) %>%
+                          filter(Order %in% aquatic_orders)
+
+#write csv for terrestrial insect taxa to keep for records and check over to make sure nothing is accidentally getting removed that shouldn't be
+write_csv(terr_insect_taxa_BR5, "outputs/tables/data_cleaning/terr_insect_taxa_BR5.csv")
+
+#write list for taxa were genus/species are not NA that were filtered out to look over and make sure nothing was removed that shouldnt have been
+terr_insect_taxa_BR5_genuslevel <- terr_insect_taxa_BR5 %>%
+                                    filter(!is.na(Genus) | (!is.na(Species)))
+#write csv fto check genus/species level
+write_csv(terr_insect_taxa_BR5_genuslevel, "outputs/tables/data_cleaning/terr_insect_taxa_BR5_genusorspecies.csv")
+```
+
+#non-insect macroinvertebrate filtering
+
+##this is what is left in the thorp and covich pylum that are not in the aquatic orders
+```{r}
+non_insect_checking_BR5 <- JVB2853_BR5_thorpcovich %>%
+                            filter(!Order %in% aquatic_orders)
+#there are 294 to check
+```
+
+##use WORMS (world registrar of marine species) to identify aquatic species and if they are freshwater or marine
+###check down the line starting at species, if species is NA then check genus * will need to go through the species for the special ones that have "sp" or another identifier in the species line 
+```{r}
+#create tables for the lowest taxonomic coverage I have - every level away from species loses chances of record in WORMS (might not need)
+
+#species
+non_insect_checking_BR5_species_isolates <- filter(non_insect_checking_BR5, !is.na(Species))
+unique(non_insect_checking_BR5_species$Species)
+
+#there are 40 unique species but 7 have something funky alongside the species name
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$" #this defines what format of words to keep (genus species) - should remove genus .sp or any add ons seen
+
+#keep rows with NA species or a clean "Genus species" name
+non_insect_checking_BR5_species <- non_insect_checking_BR5_species %>%
+  filter(is.na(Species) | grepl(clean_binomial, Species))
+unique(non_insect_checking_BR5_species$Species)
+
+#species that had extra characters to be checked at the genus level
+non_insect_checking_BR5_genus2 <- anti_join(non_insect_checking_BR5_species_isolates, non_insect_checking_BR5_species, by = "row_id" )
+unique(non_insect_checking_BR5_genus2$Species) #these are the .sp + L@ A4 etc 
+
+
+#genus
+non_insect_checking_BR5_genus <- non_insect_checking_BR5 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(!is.na(Genus))
+unique(non_insect_checking_BR5_genus$Genus)
+
+#family
+non_insect_checking_BR5_family <- non_insect_checking_BR5 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(!is.na(Family))
+unique(non_insect_checking_BR5_family$Family)
+
+#order
+non_insect_checking_BR5_order <- non_insect_checking_BR5 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(!is.na(Order))
+unique(non_insect_checking_BR5_order$Order)
+
+#class (these will probably not get hits)
+non_insect_checking_BR5_class <- non_insect_checking_BR5 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(is.na(Order)) %>%
+                                            filter(!is.na(Class))
+unique(non_insect_checking_BR5_class$Class)
+
+```
+##WORMS (code from claude)
+
+###faster way to do the above
+```{r}
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$"
+
+non_insect_ranked_BR5 <- non_insect_checking_BR5 %>%
+  mutate(
+    Species_raw = Species,
+    Species = if_else(!is.na(Species) & !grepl(clean_binomial, Species),
+                      NA_character_, Species)
+  )
+```
+
+##define the lookup so anything that is freshwater, brackish or marine hit as aquatic
+###this does not need to be repeated for other primers
+```{r}
+worms_habitat <- function(names_vec, taxon_rank) {
+  chunks <- unname(split(names_vec, ceiling(seq_along(names_vec) / 50)))
+
+  map(chunks, function(nm) {
+    out <- wm_records_names(nm, fuzzy = FALSE, marine_only = FALSE)
+    names(out) <- nm
+    out
+  }) %>%
+    list_flatten() %>%
+    bind_rows(.id = "query") %>%
+    filter(kingdom == "Animalia", rank == taxon_rank, status == "accepted") %>%
+    distinct(query, .keep_all = TRUE) %>%
+    transmute(
+      query,
+      habitat = case_when(
+        isTerrestrial %in% 1 & !(isMarine %in% 1) & !(isFreshwater %in% 1) ~ "terrestrial",
+        isFreshwater %in% 1 | isBrackish %in% 1 | isMarine %in% 1          ~ "aquatic",
+        TRUE                                                                 ~ "unknown"
+      )
+    )
+}
+```
+
+###run for each taxonomic level
+```{r}
+species_habitat_BR5 <- worms_habitat(unique(na.omit(non_insect_ranked_BR5$Species)), "Species")
+genus_habitat_BR5 <- worms_habitat(unique(na.omit(non_insect_ranked_BR5$Genus)),   "Genus")
+family_habitat_BR5 <- worms_habitat(unique(na.omit(non_insect_ranked_BR5$Family)),  "Family")
+order_habitat_BR5 <- worms_habitat(unique(na.omit(non_insect_ranked_BR5$Order)),   "Order")
+class_habitat_BR5 <- worms_habitat(unique(na.omit(non_insect_ranked_BR5$Class)),   "Class")
+```
+
+###join back together
+```{r}
+non_insect_habitat_BR5 <- non_insect_ranked_BR5 %>%
+  left_join(species_habitat_BR5 %>% select(Species = query, hab_sp  = habitat), by = "Species") %>%
+  left_join(genus_habitat_BR5   %>% select(Genus   = query, hab_gen = habitat), by = "Genus") %>%
+  left_join(family_habitat_BR5  %>% select(Family  = query, hab_fam = habitat), by = "Family") %>%
+  left_join(order_habitat_BR5   %>% select(Order   = query, hab_ord = habitat), by = "Order") %>%
+  left_join(class_habitat_BR5   %>% select(Class   = query, hab_cla = habitat), by = "Class") %>%
+  mutate(
+    habitat = coalesce(
+      na_if(hab_sp,  "unknown"),
+      na_if(hab_gen, "unknown"),
+      na_if(hab_fam, "unknown"),
+      na_if(hab_ord, "unknown"),
+      na_if(hab_cla, "unknown"),
+      "unknown / not in WoRMS"
+    ),
+    habitat_source = case_when(
+      !is.na(na_if(hab_sp,  "unknown")) ~ "Species",
+      !is.na(na_if(hab_gen, "unknown")) ~ "Genus",
+      !is.na(na_if(hab_fam, "unknown")) ~ "Family",
+      !is.na(na_if(hab_ord, "unknown")) ~ "Order",
+      !is.na(na_if(hab_cla, "unknown")) ~ "Class",
+      TRUE                              ~ NA_character_
+    )
+  )
+```
+
+###split the worms results -> aquatic, teresterial, unknown (unknowns to be checked by hand if there are any but here there are NOT) - back to hannah code
+```{r}
+#aquatic
+aquatic_habitat_WORMS_BR5 <- filter(non_insect_habitat_BR5, habitat == "aquatic") #215 rows
+
+#terrestrial
+terrestrial_habitat_WORMS_BR5 <- filter(non_insect_habitat_BR5, habitat == "terrestrial") #70 rows
+
+#unknown                             
+unknown_habitat_WORMS_BR5 <- filter(non_insect_habitat_BR5, habitat == "unknown") #0 rows
+
+```
+
+#make last data cleaning table for BR5: 
+##this consolidates the data from the merrit step and this step - will have what is aquatic in one table and everything filtered out in another
+```{r}
+clean_aquatic_taxa_BR5 <- bind_rows(aquatic_insects_BR5, aquatic_habitat_WORMS_BR5) #971 rows
+
+#removed taxa
+removed_terr_BR5 <- bind_rows(terr_insect_taxa_BR5, terrestrial_habitat_WORMS_BR5) #419 rows
+
+
+combined_analyzed_taxa_BR5 <- bind_rows(clean_aquatic_taxa_BR5, removed_terr_BR5) #1390 rows
+
+###I AM CONFUSED - there are 1238 rows in the JVB2853_BR5_thorpcovich DF and a total of 1390 here###
+
+#write csv for clean aquatic taxa and removed terr
+write_csv(clean_aquatic_taxa_BR5, "outputs/tables/data_cleaning/clean_aquatic_taxa_BR5.csv")
+write_csv(removed_terr_BR5, "outputs/tables/data_cleaning/removed_terr_BR5.csv")
+
+```
+
+#COIF230 ###############################################
+##Filter matches >85%, then >=90 Family, >=95 Genus, and >=98 Species (elbrecht et al 2017)
+```{r}
+JVB2853_COIF230_filtered <- hits_COIF230_2853_long_withsites%>%
+  filter(is.na(Family) & is.na(Genus) & is.na(Species) & `% match`>=85 |
+           is.na(Genus) & is.na(Species) & `% match`>=90 |
+           is.na(Species) & `% match`>=95 |
+           !is.na(Species) & `% match`>=98)
+```
+
+##Add a column for row id that can be used later on to eliminate non matches so each row has a unique identifier
+```{r}
+JVB2853_COIF230_filtered <- JVB2853_COIF230_filtered %>%
+  mutate(row_id = row_number()) %>%
+  relocate(row_id)   # puts it as the first column
+```
+
+##filter for phylum present in Thorp and Covich
+```{r}
+thorpcovich_phyla <- c("Arthropoda", "Protozoa", "Porifera", "Turbellaria", "Nemertea", "Gastrotricha", "Rotifera", "Nematoda", "Nematomorpha", "Mollusca", "Annelida", "Bryozoa", "Tardigrada") 
+
+JVB2853_COIF230_thorpcovich <- JVB2853_COIF230_filtered %>%
+  filter(Phylum %in% thorpcovich_phyla) 
+```
+
+#filter for aquatic taxa
+
+##fully aquatic insect taxa
+```{r}
+fullyaquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera")
+
+COIF230fully_aquatic_insects <- JVB2853_COIF230_thorpcovich %>%
+  filter(Order %in% fullyaquatic_orders )
+
+```
+##check against chelsea's list of aquatic insect taxa ()
+###there are some genera in which merrit lists specific species are aquatic and others are not, however the exact species which are aquatic are not listed. In this case read with genera which fall into this category (aquatic_level = species but species = NA), will be kept to avoid over filtering out potentially aquatic taxa
+```{r}
+#create dataframe for each order in chelsea's list
+
+###Hemiptera###
+hemiptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Hemiptera")
+#family that are fully aquatic (there are no family that only have certain genera that are aquatic)
+Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  distinct(Family)
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hemiptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hemiptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hemiptera_COIF230 <- filter(hemiptera_notcleaned_COIF230, Family %in% hemiptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hemiptera_COIF230 <- filter(hemiptera_notcleaned_COIF230, Genus %in% hemiptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hemiptera_COIF230 <- hemiptera_notcleaned_COIF230 %>%
+  filter(Species %in% hemiptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hemiptera_COIF230 <- hemiptera_notcleaned_COIF230 %>%
+  filter(Genus %in% hemiptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hemiptera2_COIF230 <- hemiptera_notcleaned_COIF230 %>%
+  filter(Genus %in% (hemiptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Neuroptera###
+neuroptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Neuroptera")
+#there is only one aquatic genera
+Taxa_list %>%
+  filter(Order == "Neuroptera") %>%
+  distinct(Family)
+
+all_aquatictaxa_neuroptera_COIF230 <- filter(neuroptera_notcleaned_COIF230, Family == "Sisyridae")
+
+####Lepidoptera###
+
+lepidoptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Lepidoptera")
+
+#family that are fully aquatic
+lepidoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+lepidoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+lepidoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_lepidoptera_COIF230 <- filter(lepidoptera_notcleaned_COIF230, Family %in% lepidoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_lepidoptera_COIF230 <- filter(lepidoptera_notcleaned_COIF230, Genus %in% lepidoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_lepidoptera_COIF230 <- lepidoptera_notcleaned_COIF230 %>%
+  filter(Species %in% lepidoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_lepidoptera_COIF230 <- lepidoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% lepidoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_lepidoptera2_COIF230 <- lepidoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% (lepidoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Coleoptera###
+
+coleoptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Coleoptera")
+
+#family that are fully aquatic
+coleoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+coleoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+coleoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_coleoptera_COIF230 <- filter(coleoptera_notcleaned_COIF230, Family %in% coleoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_coleoptera_COIF230 <- filter(coleoptera_notcleaned_COIF230, Genus %in% coleoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_coleoptera_COIF230 <- coleoptera_notcleaned_COIF230 %>%
+  filter(Species %in% coleoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_coleoptera_COIF230 <- coleoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% coleoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_coleoptera2_COIF230 <- coleoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% (coleoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Diptera###
+diptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Diptera")
+
+#family that are fully aquatic
+diptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+diptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+diptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_diptera_COIF230 <- filter(diptera_notcleaned_COIF230, Family %in% diptera_Taxa_list_aquaticfam$Family)
+aquaticgen_diptera_COIF230 <- filter(diptera_notcleaned_COIF230, Genus %in% diptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_diptera_COIF230 <- diptera_notcleaned_COIF230 %>%
+  filter(Species %in% diptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_diptera_COIF230 <- diptera_notcleaned_COIF230 %>%
+  filter(Genus %in% diptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_diptera2_COIF230 <- diptera_notcleaned_COIF230 %>%
+  filter(Genus %in% (diptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Hymenoptera###
+hymenoptera_notcleaned_COIF230 <- filter(JVB2853_COIF230_thorpcovich, Order == "Hymenoptera")
+
+#family that are fully aquatic
+hymenoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hymenoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hymenoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hymenoptera_COIF230 <- filter(hymenoptera_notcleaned_COIF230, Family %in% hymenoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hymenoptera_COIF230 <- filter(hymenoptera_notcleaned_COIF230, Genus %in% hymenoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hymenoptera_COIF230 <- hymenoptera_notcleaned_COIF230 %>%
+  filter(Species %in% hymenoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hymenoptera_COIF230 <- hymenoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% hymenoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hymenoptera2_COIF230 <- hymenoptera_notcleaned_COIF230 %>%
+  filter(Genus %in% (hymenoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+```
+
+###consolidate filtered samples into one dataframe per order
+
+```{r}
+#Hemiptera
+aquatic_hemiptera_COIF230 <- bind_rows(aquaticfam_hemiptera_COIF230, aquaticgen_hemiptera_COIF230, aquaticsp_hemiptera_COIF230, aquatic_genus_somesp_hemiptera_COIF230, aquatic_genus_somesp_hemiptera2_COIF230)
+
+#Neuroptera
+aquatic_neuroptera_COIF230 <- all_aquatictaxa_neuroptera_COIF230
+
+#Lepidoptera
+aquatic_lepidoptera_COIF230 <- bind_rows(aquaticfam_lepidoptera_COIF230, aquaticgen_lepidoptera_COIF230, aquaticsp_lepidoptera_COIF230, aquatic_genus_somesp_lepidoptera_COIF230, aquatic_genus_somesp_lepidoptera2_COIF230)
+
+#Coleoptera
+aquatic_coleoptera_COIF230 <- bind_rows(aquaticfam_coleoptera_COIF230, aquaticgen_coleoptera_COIF230, aquaticsp_coleoptera_COIF230, aquatic_genus_somesp_coleoptera_COIF230, aquatic_genus_somesp_coleoptera2_COIF230)
+
+#Diptera
+aquatic_diptera_COIF230 <- bind_rows(aquaticfam_diptera_COIF230, aquaticgen_diptera_COIF230, aquaticsp_diptera_COIF230, aquatic_genus_somesp_diptera_COIF230, aquatic_genus_somesp_diptera2_COIF230,)
+
+
+#Hymenoptera
+aquatic_hymenoptera_COIF230 <- bind_rows(aquaticfam_hymenoptera_COIF230, aquaticgen_hymenoptera_COIF230, aquaticsp_hymenoptera_COIF230, aquatic_genus_somesp_hymenoptera_COIF230, aquatic_genus_somesp_hymenoptera2_COIF230)
+
+
+aquatic_insects_COIF230 <- bind_rows(aquatic_hemiptera_COIF230, aquatic_neuroptera_COIF230,  aquatic_lepidoptera_COIF230, aquatic_coleoptera_COIF230, aquatic_diptera_COIF230, aquatic_hymenoptera_COIF230, COIF230fully_aquatic_insects)
+```
+
+##what was filtered out of the dataset that falls within the aquatic insect orders
+###there are 756 rows in the aquatic insect COIF230 and 349 rows removed - presumably terresterial taxa
+```{r}
+aquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera", "Hemiptera", "Neuroptera", "Lepidoptera", "Coleoptera", "Diptera", "Hymenoptera")
+terr_insect_taxa_COIF230 <- anti_join(JVB2853_COIF230_filtered, aquatic_insects_COIF230, by = "row_id" ) %>%
+                          filter(Order %in% aquatic_orders)
+
+#write csv for terrestrial insect taxa to keep for records and check over to make sure nothing is accidentally getting removed that shouldn't be
+write_csv(terr_insect_taxa_COIF230, "outputs/tables/data_cleaning/terr_insect_taxa_COIF230.csv")
+
+#write list for taxa were genus/species are not NA that were filtered out to look over and make sure nothing was removed that shouldnt have been
+terr_insect_taxa_COIF230_genuslevel <- terr_insect_taxa_COIF230 %>%
+                                    filter(!is.na(Genus) | (!is.na(Species)))
+#write csv to check genus/species level
+write_csv(terr_insect_taxa_COIF230_genuslevel, "outputs/tables/data_cleaning/terr_insect_taxa_COIF230_genusorspecies.csv")
+```
+
+#non-insect macroinvertebrate filtering
+
+##this is what is left in the thorp and covich pylum that are not in the aquatic orders
+```{r}
+non_insect_checking_COIF230 <- JVB2853_COIF230_thorpcovich %>%
+                            filter(!Order %in% aquatic_orders)
+#there are 567 to check
+```
+
+##use WORMS (world registrar of marine species) to identify aquatic species and if they are freshwater or marine
+###check down the line starting at species, if species is NA then check genus * will need to go through the species for the special ones that have "sp" or another identifier in the species line 
+```{r}
+#create tables for the lowest taxonomic coverage I have - every level away from species loses chances of record in WORMS (might not need)
+
+#species
+non_insect_checking_COIF230_species_isolates <- filter(non_insect_checking_COIF230, !is.na(Species))
+unique(non_insect_checking_COIF230_species_isolates$Species)
+
+#there are 40 unique species but 7 have something funky alongside the species name
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$" #this defines what format of words to keep (genus species) - should remove genus .sp or any add ons seen
+
+#keep rows with NA species or a clean "Genus species" name
+non_insect_checking_COIF230_species <- non_insect_checking_COIF230_species_isolates %>%
+  filter(is.na(Species) | grepl(clean_binomial, Species))
+unique(non_insect_checking_COIF230_species$Species)
+
+#species that had extra characters to be checked at the genus level
+non_insect_checking_COIF230_genus2 <- anti_join(non_insect_checking_COIF230_species_isolates, non_insect_checking_COIF230_species, by = "row_id" )
+unique(non_insect_checking_COIF230_genus2$Species) #these are the .sp + L@ A4 etc 
+
+
+#genus
+non_insect_checking_COIF230_genus <- non_insect_checking_COIF230 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(!is.na(Genus))
+unique(non_insect_checking_COIF230_genus$Genus)
+
+#family
+non_insect_checking_COIF230_family <- non_insect_checking_COIF230 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(!is.na(Family))
+unique(non_insect_checking_COIF230_family$Family)
+
+#order
+non_insect_checking_COIF230_order <- non_insect_checking_COIF230 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(!is.na(Order))
+unique(non_insect_checking_COIF230_order$Order)
+
+#class (these will probably not get hits)
+non_insect_checking_COIF230_class <- non_insect_checking_COIF230 %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(is.na(Order)) %>%
+                                            filter(!is.na(Class))
+unique(non_insect_checking_COIF230_class$Class)
+
+```
+##WORMS (code from claude)
+
+###faster way to do the above
+```{r}
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$"
+
+non_insect_ranked_COIF230 <- non_insect_checking_COIF230 %>%
+  mutate(
+    Species_raw = Species,
+    Species = if_else(!is.na(Species) & !grepl(clean_binomial, Species),
+                      NA_character_, Species)
+  )
+```
+
+##define the lookup so anything that is freshwater, brackish or marine hit as aquatic
+###this does not need to be repeated for other primers
+```{r}
+worms_habitat <- function(names_vec, taxon_rank) {
+  chunks <- unname(split(names_vec, ceiling(seq_along(names_vec) / 50)))
+
+  map(chunks, function(nm) {
+    out <- wm_records_names(nm, fuzzy = FALSE, marine_only = FALSE)
+    names(out) <- nm
+    out
+  }) %>%
+    list_flatten() %>%
+    bind_rows(.id = "query") %>%
+    filter(kingdom == "Animalia", rank == taxon_rank, status == "accepted") %>%
+    distinct(query, .keep_all = TRUE) %>%
+    transmute(
+      query,
+      habitat = case_when(
+        isTerrestrial %in% 1 & !(isMarine %in% 1) & !(isFreshwater %in% 1) ~ "terrestrial",
+        isFreshwater %in% 1 | isBrackish %in% 1 | isMarine %in% 1          ~ "aquatic",
+        TRUE                                                                 ~ "unknown"
+      )
+    )
+}
+```
+
+###run for each taxonomic level
+```{r}
+species_habitat_COIF230 <- worms_habitat(unique(na.omit(non_insect_ranked_COIF230$Species)), "Species")
+genus_habitat_COIF230 <- worms_habitat(unique(na.omit(non_insect_ranked_COIF230$Genus)),   "Genus")
+family_habitat_COIF230 <- worms_habitat(unique(na.omit(non_insect_ranked_COIF230$Family)),  "Family")
+order_habitat_COIF230 <- worms_habitat(unique(na.omit(non_insect_ranked_COIF230$Order)),   "Order")
+class_habitat_COIF230 <- worms_habitat(unique(na.omit(non_insect_ranked_COIF230$Class)),   "Class")
+```
+
+###join back together
+```{r}
+non_insect_habitat_COIF230 <- non_insect_ranked_COIF230 %>%
+  left_join(species_habitat_COIF230 %>% select(Species = query, hab_sp  = habitat), by = "Species") %>%
+  left_join(genus_habitat_COIF230   %>% select(Genus   = query, hab_gen = habitat), by = "Genus") %>%
+  left_join(family_habitat_COIF230  %>% select(Family  = query, hab_fam = habitat), by = "Family") %>%
+  left_join(order_habitat_COIF230   %>% select(Order   = query, hab_ord = habitat), by = "Order") %>%
+  left_join(class_habitat_COIF230   %>% select(Class   = query, hab_cla = habitat), by = "Class") %>%
+  mutate(
+    habitat = coalesce(
+      na_if(hab_sp,  "unknown"),
+      na_if(hab_gen, "unknown"),
+      na_if(hab_fam, "unknown"),
+      na_if(hab_ord, "unknown"),
+      na_if(hab_cla, "unknown"),
+      "unknown / not in WoRMS"
+    ),
+    habitat_source = case_when(
+      !is.na(na_if(hab_sp,  "unknown")) ~ "Species",
+      !is.na(na_if(hab_gen, "unknown")) ~ "Genus",
+      !is.na(na_if(hab_fam, "unknown")) ~ "Family",
+      !is.na(na_if(hab_ord, "unknown")) ~ "Order",
+      !is.na(na_if(hab_cla, "unknown")) ~ "Class",
+      TRUE                              ~ NA_character_
+    )
+  )
+```
+
+###split the worms results -> aquatic, teresterial, unknown (unknowns to be checked by hand if there are any but here there are NOT) - back to hannah code
+```{r}
+#aquatic
+aquatic_habitat_WORMS_COIF230 <- filter(non_insect_habitat_COIF230, habitat == "aquatic") #464 rows
+
+#terrestrial
+terrestrial_habitat_WORMS_COIF230 <- filter(non_insect_habitat_COIF230, habitat == "terrestrial") #81 rows
+
+#unknown                             
+unknown_habitat_WORMS_COIF230 <- filter(non_insect_habitat_COIF230, habitat == "unknown") #0 rows
+
+```
+
+#make last data cleaning table for COIF230: 
+##this consolidates the data from the merrit step and this step - will have what is aquatic in one table and everything filtered out in another
+```{r}
+clean_aquatic_taxa_COIF230 <- bind_rows(aquatic_insects_COIF230, aquatic_habitat_WORMS_COIF230) #2512 rows
+
+#removed taxa
+removed_terr_COIF230 <- bind_rows(terr_insect_taxa_COIF230, terrestrial_habitat_WORMS_COIF230) #1117 rows
+
+
+combined_analyzed_taxa_COIF230 <- bind_rows(clean_aquatic_taxa_COIF230, removed_terr_COIF230) #3629 rows
+
+###I AM CONFUSED - there are 3029 rows in the JVB2853_COIF230_thorpcovich DF and a total of 3629 here###
+excess_rows <- anti_join(combined_analyzed_taxa_COIF230, JVB2853_COIF230_thorpcovich, by = "row_id")
+
+#write csv for clean aquatic taxa and removed terr
+write_csv(clean_aquatic_taxa_COIF230, "outputs/tables/data_cleaning/clean_aquatic_taxa_COIF230.csv")
+write_csv(removed_terr_COIF230, "outputs/tables/data_cleaning/removed_terr_COIF230.csv")
+
+```
+
+#UNICOI ###############################################
+##Filter matches >85%, then >=90 Family, >=95 Genus, and >=98 Species (elbrecht et al 2017)
+```{r}
+JVB2853_UNICOI_filtered <- hits_UNICOI_2853_long_withsites%>%
+  filter(is.na(Family) & is.na(Genus) & is.na(Species) & `% match`>=85 |
+           is.na(Genus) & is.na(Species) & `% match`>=90 |
+           is.na(Species) & `% match`>=95 |
+           !is.na(Species) & `% match`>=98)
+```
+
+##Add a column for row id that can be used later on to eliminate non matches so each row has a unique identifier
+```{r}
+JVB2853_UNICOI_filtered <- JVB2853_UNICOI_filtered %>%
+  mutate(row_id = row_number()) %>%
+  relocate(row_id)   # puts it as the first column
+```
+
+##filter for phylum present in Thorp and Covich
+```{r}
+thorpcovich_phyla <- c("Arthropoda", "Protozoa", "Porifera", "Turbellaria", "Nemertea", "Gastrotricha", "Rotifera", "Nematoda", "Nematomorpha", "Mollusca", "Annelida", "Bryozoa", "Tardigrada") 
+
+JVB2853_UNICOI_thorpcovich <- JVB2853_UNICOI_filtered %>%
+  filter(Phylum %in% thorpcovich_phyla) 
+```
+
+#filter for aquatic taxa
+
+##fully aquatic insect taxa
+```{r}
+fullyaquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera")
+
+UNICOIfully_aquatic_insects <- JVB2853_UNICOI_thorpcovich %>%
+  filter(Order %in% fullyaquatic_orders )
+
+```
+##check against chelsea's list of aquatic insect taxa ()
+###there are some genera in which merrit lists specific species are aquatic and others are not, however the exact species which are aquatic are not listed. In this case read with genera which fall into this category (aquatic_level = species but species = NA), will be kept to avoid over filtering out potentially aquatic taxa
+```{r}
+#create dataframe for each order in chelsea's list
+
+###Hemiptera###
+hemiptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Hemiptera")
+#family that are fully aquatic (there are no family that only have certain genera that are aquatic)
+Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  distinct(Family)
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hemiptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hemiptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hemiptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hemiptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hemiptera_UNICOI <- filter(hemiptera_notcleaned_UNICOI, Family %in% hemiptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hemiptera_UNICOI <- filter(hemiptera_notcleaned_UNICOI, Genus %in% hemiptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hemiptera_UNICOI <- hemiptera_notcleaned_UNICOI %>%
+  filter(Species %in% hemiptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hemiptera_UNICOI <- hemiptera_notcleaned_UNICOI %>%
+  filter(Genus %in% hemiptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hemiptera2_UNICOI <- hemiptera_notcleaned_UNICOI %>%
+  filter(Genus %in% (hemiptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Neuroptera###
+neuroptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Neuroptera")
+#there is only one aquatic genera
+Taxa_list %>%
+  filter(Order == "Neuroptera") %>%
+  distinct(Family)
+
+all_aquatictaxa_neuroptera_UNICOI <- filter(neuroptera_notcleaned_UNICOI, Family == "Sisyridae")
+
+####Lepidoptera###
+
+lepidoptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Lepidoptera")
+
+#family that are fully aquatic
+lepidoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+lepidoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+lepidoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Lepidoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(lepidoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_lepidoptera_UNICOI <- filter(lepidoptera_notcleaned_UNICOI, Family %in% lepidoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_lepidoptera_UNICOI <- filter(lepidoptera_notcleaned_UNICOI, Genus %in% lepidoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_lepidoptera_UNICOI <- lepidoptera_notcleaned_UNICOI %>%
+  filter(Species %in% lepidoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_lepidoptera_UNICOI <- lepidoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% lepidoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_lepidoptera2_UNICOI <- lepidoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% (lepidoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Coleoptera###
+
+coleoptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Coleoptera")
+
+#family that are fully aquatic
+coleoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+coleoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+coleoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Coleoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(coleoptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_coleoptera_UNICOI <- filter(coleoptera_notcleaned_UNICOI, Family %in% coleoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_coleoptera_UNICOI <- filter(coleoptera_notcleaned_UNICOI, Genus %in% coleoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_coleoptera_UNICOI <- coleoptera_notcleaned_UNICOI %>%
+  filter(Species %in% coleoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_coleoptera_UNICOI <- coleoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% coleoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_coleoptera2_UNICOI <- coleoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% (coleoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+###Diptera###
+diptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Diptera")
+
+#family that are fully aquatic
+diptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+diptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+diptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Diptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(diptera_Taxa_list_aquaticsp$genus_species)
+
+#filter based on taxa lists above
+aquaticfam_diptera_UNICOI <- filter(diptera_notcleaned_UNICOI, Family %in% diptera_Taxa_list_aquaticfam$Family)
+aquaticgen_diptera_UNICOI <- filter(diptera_notcleaned_UNICOI, Genus %in% diptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_diptera_UNICOI <- diptera_notcleaned_UNICOI %>%
+  filter(Species %in% diptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_diptera_UNICOI <- diptera_notcleaned_UNICOI %>%
+  filter(Genus %in% diptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_diptera2_UNICOI <- diptera_notcleaned_UNICOI %>%
+  filter(Genus %in% (diptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+
+###Hymenoptera###
+hymenoptera_notcleaned_UNICOI <- filter(JVB2853_UNICOI_thorpcovich, Order == "Hymenoptera")
+
+#family that are fully aquatic
+hymenoptera_Taxa_list_aquaticfam <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Family")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticfam$Family)
+
+#genus that are fully aquatic
+hymenoptera_Taxa_list_aquaticgen <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Genus")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticgen$Genus)
+
+#species that are aquatic
+hymenoptera_Taxa_list_aquaticsp <- Taxa_list %>%
+  filter(Order == "Hymenoptera") %>%
+  filter(aquatic_level == "Species")
+#print family which are aquatic
+unique(hymenoptera_Taxa_list_aquaticsp$genus_species)
+
+
+#filter based on taxa lists above
+aquaticfam_hymenoptera_UNICOI <- filter(hymenoptera_notcleaned_UNICOI, Family %in% hymenoptera_Taxa_list_aquaticfam$Family)
+aquaticgen_hymenoptera_UNICOI <- filter(hymenoptera_notcleaned_UNICOI, Genus %in% hymenoptera_Taxa_list_aquaticgen$Genus)
+##species who names match exactly
+aquaticsp_hymenoptera_UNICOI <- hymenoptera_notcleaned_UNICOI %>%
+  filter(Species %in% hymenoptera_Taxa_list_aquaticsp$genus_species) %>%
+  filter(!is.na(Species))
+##this contains any hits where in the taxa list they are listed as aquatic level = species but species = NA by filtering for any genus that fall into this category (may capture some terrestrial taxa but very minimal)
+aquatic_genus_somesp_hymenoptera_UNICOI <- hymenoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% hymenoptera_Taxa_list_aquaticsp$Genus) %>%
+  filter(is.na(Species))
+##this contains any hits that were listed to species as aquatic but the species name was not NA - this works both for places where taxa_list didnt have species information and where the read table has ".sp" or "BOLD:ACD9525" in the species column
+aquatic_genus_somesp_hymenoptera2_UNICOI <- hymenoptera_notcleaned_UNICOI %>%
+  filter(Genus %in% (hymenoptera_Taxa_list_aquaticsp %>% filter(is.na(Species)) %>% pull(Genus)))
+
+```
+
+###consolidate filtered samples into one dataframe per order
+
+```{r}
+#Hemiptera
+aquatic_hemiptera_UNICOI <- bind_rows(aquaticfam_hemiptera_UNICOI, aquaticgen_hemiptera_UNICOI, aquaticsp_hemiptera_UNICOI, aquatic_genus_somesp_hemiptera_UNICOI, aquatic_genus_somesp_hemiptera2_UNICOI)
+
+#Neuroptera
+aquatic_neuroptera_UNICOI <- all_aquatictaxa_neuroptera_UNICOI
+
+#Lepidoptera
+aquatic_lepidoptera_UNICOI <- bind_rows(aquaticfam_lepidoptera_UNICOI, aquaticgen_lepidoptera_UNICOI, aquaticsp_lepidoptera_UNICOI, aquatic_genus_somesp_lepidoptera_UNICOI, aquatic_genus_somesp_lepidoptera2_UNICOI)
+
+#Coleoptera
+aquatic_coleoptera_UNICOI <- bind_rows(aquaticfam_coleoptera_UNICOI, aquaticgen_coleoptera_UNICOI, aquaticsp_coleoptera_UNICOI, aquatic_genus_somesp_coleoptera_UNICOI, aquatic_genus_somesp_coleoptera2_UNICOI)
+
+#Diptera
+aquatic_diptera_UNICOI <- bind_rows(aquaticfam_diptera_UNICOI, aquaticgen_diptera_UNICOI, aquaticsp_diptera_UNICOI, aquatic_genus_somesp_diptera_UNICOI, aquatic_genus_somesp_diptera2_UNICOI,)
+
+
+#Hymenoptera
+aquatic_hymenoptera_UNICOI <- bind_rows(aquaticfam_hymenoptera_UNICOI, aquaticgen_hymenoptera_UNICOI, aquaticsp_hymenoptera_UNICOI, aquatic_genus_somesp_hymenoptera_UNICOI, aquatic_genus_somesp_hymenoptera2_UNICOI)
+
+
+aquatic_insects_UNICOI <- bind_rows(aquatic_hemiptera_UNICOI, aquatic_neuroptera_UNICOI,  aquatic_lepidoptera_UNICOI, aquatic_coleoptera_UNICOI, aquatic_diptera_UNICOI, aquatic_hymenoptera_UNICOI, UNICOIfully_aquatic_insects)
+```
+
+##what was filtered out of the dataset that falls within the aquatic insect orders
+###there are 756 rows in the aquatic insect UNICOI and 349 rows removed - presumably terresterial taxa
+```{r}
+aquatic_orders <- c("Ephemeroptera", "Trichoptera", "Plecoptera", "Odonata", "Megaloptera", "Hemiptera", "Neuroptera", "Lepidoptera", "Coleoptera", "Diptera", "Hymenoptera")
+terr_insect_taxa_UNICOI <- anti_join(JVB2853_UNICOI_filtered, aquatic_insects_UNICOI, by = "row_id" ) %>%
+                          filter(Order %in% aquatic_orders)
+
+#write csv for terrestrial insect taxa to keep for records and check over to make sure nothing is accidentally getting removed that shouldn't be
+write_csv(terr_insect_taxa_UNICOI, "outputs/tables/data_cleaning/terr_insect_taxa_UNICOI.csv")
+
+#write list for taxa were genus/species are not NA that were filtered out to look over and make sure nothing was removed that shouldnt have been
+terr_insect_taxa_UNICOI_genuslevel <- terr_insect_taxa_UNICOI %>%
+                                    filter(!is.na(Genus) | (!is.na(Species)))
+#write csv to check genus/species level
+write_csv(terr_insect_taxa_UNICOI_genuslevel, "outputs/tables/data_cleaning/terr_insect_taxa_UNICOI_genusorspecies.csv")
+```
+
+#non-insect macroinvertebrate filtering
+
+##this is what is left in the thorp and covich pylum that are not in the aquatic orders
+```{r}
+non_insect_checking_UNICOI <- JVB2853_UNICOI_thorpcovich %>%
+                            filter(!Order %in% aquatic_orders)
+#there are 531 to check
+```
+
+##use WORMS (world registrar of marine species) to identify aquatic species and if they are freshwater or marine
+###check down the line starting at species, if species is NA then check genus * will need to go through the species for the special ones that have "sp" or another identifier in the species line 
+```{r}
+#create tables for the lowest taxonomic coverage I have - every level away from species loses chances of record in WORMS (might not need)
+
+#species
+non_insect_checking_UNICOI_species_isolates <- filter(non_insect_checking_UNICOI, !is.na(Species))
+unique(non_insect_checking_UNICOI_species_isolates$Species)
+
+#there are 40 unique species but 7 have something funky alongside the species name
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$" #this defines what format of words to keep (genus species) - should remove genus .sp or any add ons seen
+
+#keep rows with NA species or a clean "Genus species" name
+non_insect_checking_UNICOI_species <- non_insect_checking_UNICOI_species_isolates %>%
+  filter(is.na(Species) | grepl(clean_binomial, Species))
+unique(non_insect_checking_UNICOI_species$Species)
+
+#species that had extra characters to be checked at the genus level
+non_insect_checking_UNICOI_genus2 <- anti_join(non_insect_checking_UNICOI_species_isolates, non_insect_checking_UNICOI_species, by = "row_id" )
+unique(non_insect_checking_UNICOI_genus2$Species) #these are the .sp + L@ A4 etc 
+
+
+#genus
+non_insect_checking_UNICOI_genus <- non_insect_checking_UNICOI %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(!is.na(Genus))
+unique(non_insect_checking_UNICOI_genus$Genus)
+
+#family
+non_insect_checking_UNICOI_family <- non_insect_checking_UNICOI %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(!is.na(Family))
+unique(non_insect_checking_UNICOI_family$Family)
+
+#order
+non_insect_checking_UNICOI_order <- non_insect_checking_UNICOI %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(!is.na(Order))
+unique(non_insect_checking_UNICOI_order$Order)
+
+#class (these will probably not get hits)
+non_insect_checking_UNICOI_class <- non_insect_checking_UNICOI %>%
+                                            filter(is.na(Species)) %>%
+                                            filter(is.na(Genus)) %>%
+                                            filter(is.na(Family)) %>%
+                                            filter(is.na(Order)) %>%
+                                            filter(!is.na(Class))
+unique(non_insect_checking_UNICOI_class$Class)
+
+```
+##WORMS (code from claude)
+
+###faster way to do the above
+```{r}
+clean_binomial <- "^[A-Z][a-z]+ [a-z]+$"
+
+non_insect_ranked_UNICOI <- non_insect_checking_UNICOI %>%
+  mutate(
+    Species_raw = Species,
+    Species = if_else(!is.na(Species) & !grepl(clean_binomial, Species),
+                      NA_character_, Species)
+  )
+```
+
+##define the lookup so anything that is freshwater, brackish or marine hit as aquatic
+###this does not need to be repeated for other primers
+```{r}
+worms_habitat <- function(names_vec, taxon_rank) {
+  chunks <- unname(split(names_vec, ceiling(seq_along(names_vec) / 50)))
+
+  map(chunks, function(nm) {
+    out <- wm_records_names(nm, fuzzy = FALSE, marine_only = FALSE)
+    names(out) <- nm
+    out
+  }) %>%
+    list_flatten() %>%
+    bind_rows(.id = "query") %>%
+    filter(kingdom == "Animalia", rank == taxon_rank, status == "accepted") %>%
+    distinct(query, .keep_all = TRUE) %>%
+    transmute(
+      query,
+      habitat = case_when(
+        isTerrestrial %in% 1 & !(isMarine %in% 1) & !(isFreshwater %in% 1) ~ "terrestrial",
+        isFreshwater %in% 1 | isBrackish %in% 1 | isMarine %in% 1          ~ "aquatic",
+        TRUE                                                                 ~ "unknown"
+      )
+    )
+}
+```
+
+###run for each taxonomic level
+```{r}
+species_habitat_UNICOI <- worms_habitat(unique(na.omit(non_insect_ranked_UNICOI$Species)), "Species")
+genus_habitat_UNICOI <- worms_habitat(unique(na.omit(non_insect_ranked_UNICOI$Genus)),   "Genus")
+family_habitat_UNICOI <- worms_habitat(unique(na.omit(non_insect_ranked_UNICOI$Family)),  "Family")
+order_habitat_UNICOI <- worms_habitat(unique(na.omit(non_insect_ranked_UNICOI$Order)),   "Order")
+class_habitat_UNICOI <- worms_habitat(unique(na.omit(non_insect_ranked_UNICOI$Class)),   "Class")
+```
+
+###join back together
+```{r}
+non_insect_habitat_UNICOI <- non_insect_ranked_UNICOI %>%
+  left_join(species_habitat_UNICOI %>% select(Species = query, hab_sp  = habitat), by = "Species") %>%
+  left_join(genus_habitat_UNICOI   %>% select(Genus   = query, hab_gen = habitat), by = "Genus") %>%
+  left_join(family_habitat_UNICOI  %>% select(Family  = query, hab_fam = habitat), by = "Family") %>%
+  left_join(order_habitat_UNICOI   %>% select(Order   = query, hab_ord = habitat), by = "Order") %>%
+  left_join(class_habitat_UNICOI   %>% select(Class   = query, hab_cla = habitat), by = "Class") %>%
+  mutate(
+    habitat = coalesce(
+      na_if(hab_sp,  "unknown"),
+      na_if(hab_gen, "unknown"),
+      na_if(hab_fam, "unknown"),
+      na_if(hab_ord, "unknown"),
+      na_if(hab_cla, "unknown"),
+      "unknown / not in WoRMS"
+    ),
+    habitat_source = case_when(
+      !is.na(na_if(hab_sp,  "unknown")) ~ "Species",
+      !is.na(na_if(hab_gen, "unknown")) ~ "Genus",
+      !is.na(na_if(hab_fam, "unknown")) ~ "Family",
+      !is.na(na_if(hab_ord, "unknown")) ~ "Order",
+      !is.na(na_if(hab_cla, "unknown")) ~ "Class",
+      TRUE                              ~ NA_character_
+    )
+  )
+```
+
+###split the worms results -> aquatic, teresterial, unknown (unknowns to be checked by hand if there are any but here there are NOT) - back to hannah code
+```{r}
+#aquatic
+aquatic_habitat_WORMS_UNICOI <- filter(non_insect_habitat_UNICOI, habitat == "aquatic") #491 rows
+
+#terrestrial
+terrestrial_habitat_WORMS_UNICOI <- filter(non_insect_habitat_UNICOI, habitat == "terrestrial") #35 rows
+
+#unknown - im not sure thia filter works right                            
+unknown_habitat_WORMS_UNICOI <- filter(non_insect_habitat_UNICOI, habitat == "unknown") #0 rows
+
+```
+
+#make last data cleaning table for UNICOI: 
+##this consolidates the data from the merrit step and this step - will have what is aquatic in one table and everything filtered out in another
+```{r}
+clean_aquatic_taxa_UNICOI <- bind_rows(aquatic_insects_UNICOI, aquatic_habitat_WORMS_UNICOI) #1350 rows
+
+#removed taxa
+removed_terr_UNICOI <- bind_rows(terr_insect_taxa_UNICOI, terrestrial_habitat_WORMS_UNICOI) #502 rows
+
+
+combined_analyzed_taxa_UNICOI <- bind_rows(clean_aquatic_taxa_UNICOI, removed_terr_UNICOI) #1852 rows
+
+###I AM CONFUSED - there are 1643 rows in the JVB2853_UNICOI_thorpcovich DF and a total of 1852 here###
+
+#write csv for clean aquatic taxa and removed terr
+write_csv(clean_aquatic_taxa_UNICOI, "outputs/tables/data_cleaning/clean_aquatic_taxa_UNICOI.csv")
+write_csv(removed_terr_UNICOI, "outputs/tables/data_cleaning/removed_terr_UNICOI.csv")
+
+```
+
+#Aquatic Taxa ###############################################
+
+```{r}
+clean_aquatic_taxa_all <- bind_rows(clean_aquatic_taxa_BR5, clean_aquatic_taxa_COIF230, clean_aquatic_taxa_UNICOI) #4833
+
+#write as CSV for data analysis
+write_csv(clean_aquatic_taxa_all, "outputs/tables/data_cleaning/clean_aquatic_taxa_allprimers.csv")
+```
