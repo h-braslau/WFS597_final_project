@@ -1,46 +1,67 @@
 ---
-title: "wfs_597_finalproject"
+title: "WFS 597: Final Project"
 output: html_document
-date: "2026-12-09"
-author: "Hannah Braslau
+date: "2026-12-17"
+author: "Hannah Braslau"
 ---
 
-Introduction 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(tidyverse)
+site_richness <- readRDS("../outputs/tables/Richness.rds")
+basin_richness <- readRDS("../outputs/tables/Richness_perBasin.rds")
+beta <- readRDS("../outputs/tables/beta_list.rds")
+```
+# Introduction 
 
-Question and background:
-This project aims to look at amplicon seqeuence variants (ASVs) of macroinvertbeates across the southern United States to see patterns of intraspecific genetic diversity at streams that face varying levels of drying. Streams were samples using environmental DNA (eDNA) where they were then extracted, metabarcoded, and sent off for sequencing at Jonah Ventures in Boulder, CO. By looking at patterns of ASVs, we are able to see within species distributions of genetic diversity across this drying gradient.  
+## Question and background:
+This project aims to look at amplicon sequence variants (ASVs) of macroinvertebrates across the southern United States to see patterns of intraspecific genetic diversity at streams that face varying levels of drying. Streams were samples using environmental DNA (eDNA) where they were then extracted, metabarcoded, and sent off for sequencing at Jonah Ventures in Boulder, CO. By looking at patterns of ASVs, we are able to see within species distributions of genetic diversity across this drying gradient.  
 
-Data
-This data was collected by members of the StreamCLIMES project March-July of 2022. Samples were collected as eDNA samples before being processed and sent off to Jonah Ventures for seqeuencing and ASV analysis. The ASV read data was then cleaned in the script: JVB2853_dataCleaning.Rmd, to filter out low matched reads and non aquatic taxa. The read data contains the ASVs and the pooled site codes for the different reads. 
+## Data
+This data was collected by members of the StreamCLIMES project March-July of 2022. Samples were collected as eDNA samples before being processed and sent off to Jonah Ventures for sequencing and ASV analysis. The ASV read data was then cleaned in the script: JVB2853_dataCleaning.Rmd, to filter out low matched reads and non aquatic taxa. The read data contains the ASVs and the pooled site codes for the different reads. 
 
-Data: source and preparation in R (12 points)
-Full credit: The report says where the data came from (who collected it, when, where, how to get it, and any license or access limits) and describes what it contains. The preparation is done in R scripts, with dplyr and tidyr or equivalent packages, and not by hand in a spreadsheet. Every judgment call (filters, units, merges, dropped samples) is stated and justified in the report and visible in the code.
-Common deductions: An unknown source, edits to the data outside R, or undocumented choices that change the answer.
 
-GitHub repository and version control (14 points)
-Full credit: The repository is public and organized in folders (for example scripts, data, output, and reports). It has a README that says what the project is, which R packages it needs, and the order in which to run the scripts. The .gitignore keeps large or private data out. The commit history shows work over time, with several commits and messages that describe each change. Raw data are either small enough to be committed, or are downloaded by an R script or by instructions in the README.
-Common deductions: One commit that holds everything, a missing README, data that cannot be found, or large files committed.
+# Analysis
+Analysis for this report was conducted in the JVB2853_data_analysis.rmd by Hannah Braslau. Across the basins and sites, ASV alpha diversity was measured through raw richness. Shannon and Simpson diveristy were calcualteed, but are not useful with the presence-absnece data since the distribution of the ASVs within a site can not be meaasured. Beta diversity was measured using a Jaccard dissimilarity matrix as this is environmental DNA (eDNA) data which can not reliably be used for abundance.  
 
-R code and reproducibility (14 points)
-Full credit: Someone can clone your repository from GitHub, follow the README, and rebuild every result. The R scripts are numbered and run in order from a clean session with no errors. Paths are relative (no C:/Users/... paths), set.seed() comes before anything random, and comments explain why, not what. Each script saves what the next one needs (for example with saveRDS()).
-Common deductions: Absolute paths, manual steps that are not in a script, or scripts that depend on objects left in someone's workspace.
+# Results
 
-Analysis in R (18 points)
-Full credit: The method fits the question and the data type, and the report says why it was chosen. It is applied correctly, and its assumptions or diagnostics are checked before the result is trusted (for example the stress of an NMDS, residual plots, or sample sizes). If a method fails, you say so and explain why, and you do something sensible.
-Common deductions: A method that does not fit the question, unchecked results, or errors in handling data (units, mismatched rows, double counting).
+## Alpha Diveristy
 
-Figures and tables (10 points)
-Full credit: Figures are made with ggplot2 (or another R package) in a script and saved with ggsave(), not screenshotted. Each figure or table answers part of the question. Axes and legends are readable and labeled with units, every figure has a caption, and each one is discussed in the text.
-Common deductions: Default or cluttered plots, missing labels, or figures that are never mentioned.
+### Richness
 
-Results (6 points)
-Full credit: The main findings are stated in words with the key numbers. They agree with the figures and tables, and they are reported without interpretation or overreach.
-Common deductions: A list of output without findings, or numbers that disagree with the figures.
+```{r fig, out.width = "80%", fig.cap = "ASV richness by site"}
+knitr::include_graphics("../outputs/images/site_richness_plot.jpg")
+```
 
-Discussion and limitations (12 points)
-Full credit: You answer the original question, including "no clear relationship" if that is the result, and say what it could mean. You name at least two limitations that are specific to this project (for example sample size, non-independent samples, confounding, measurement, or data quality). You do not use causal language for a correlation, and you suggest a concrete next step.
-Common deductions: Claims beyond the data, or only generic limitations.
+```{r inv-fig, out.width = "80%", fig.cap = "ASV richness by Basin"}
+knitr::include_graphics("../outputs/images/basin_richness_plot.jpg")
+```
+Looking at richness across the sites and basins, the site with the lowest richness was MAYF sites 2 and 4 which each only have 2 ASV present. The site with the highest richness was SNMT site 11 which has 248 ASVs present. At the basin level, the basin with the lowest richness is MAYF with 97 ASV and the basin with the highest richness is SNMT with 775. The basin level richnesses are harder to compare as the number of sites per basin does differ across all the basins, but MAYF has 7 sites and SNMT has 5 sites, so overall we can see that even though SNMT is on the low side of number of sites, those sites are rich in ASVs. 
 
-R Markdown report and writing (6 points)
-Full credit: The .Rmd file knits to HTML without errors from the repository as submitted. Both the .Rmd and the HTML are committed. The report is organized in the sections above, numbers in the text come from inline R code where practical, and the writing is clear and concise.
-Common deductions: A report that fails to knit, raw code output in the text, or many errors.
+```{r table site ricness}
+knitr::kable(site_richness, col.names = c("Site Name", "ASV Richness"),
+             caption = "Richness of ASVs per site")
+```
+
+```{r table basin richness}
+knitr::kable(basin_richness, col.names = c("Basin", "ASV Richness"),
+             caption = "Richness of ASVs per Basin")
+```
+
+## Beta Diversity
+
+Beta Diversity was measured using a jaccard dissimilarity index to account for the presence absence data from eDNA. Looking at the beta diversity both within sites, and across basins, it is seen that overall beta diversity is very high even within basins with the lowest beta diversity being 0.84 between ICHA sites 5 and 8. There are multiple sites within basins that have a beta diversity of 1, meaning they have no ASVs in common. Beta Diversity was visualized with a PCoA. 
+
+```{r fig pcoa, out.width = "80%", fig.cap = "PCoA of ASVs"}
+knitr::include_graphics("../outputs/images/macro_asv_pcoa.jpg")
+```
+
+In the PCoA, there is distinct grouping of some of the basins. WPLP is grouped together in the upper right corner, PASS is in the lower right, ICHA is in the lower left/middle, and BLUE is grouped in between PASS and ICHA. This shows that even though overall beta diversity is very high, there is still some grouping of ASVs within basins, however when looking at the percentages on the axis, we can see that basin explains a very small amount of the variation.  
+
+# Discussion and limitations
+In this analysis, it was seen that across the sites, the ASVs are very distinct, leading to sites and basins having high beta diversity. The number of ASVs per site did range from 2 to 248. These are ASVs of macroinverebtrates, so the lack of ASVs could be due to low macroinvertbrate presence at the sites in the first place. This can occur due to heavily polluted or low habitat streams. Additionally as this data was collected from eDNA samples that were then sent for metabarcoding, there is some PCR amplification bias. Three sets of primers were used to try to get the most coverage, however there could still be missed taxa that were actually present, but were not amplified with the primers chosen. 
+
+When looking at the presence of ASVs across the sites, it was expected that beta diversity would be lower within basins and higher between basins. As the water in streams flow downstream, it was expected that the downstream sites would have ASVs that were present upstream. This was not really seen, with all sites having high turnover and low nestedness which suggests that the DNA particles are either degrading or being deposited into the stream bed rather than traveling a far distance downstream. This allows the eDNA sampling to be a snapshot of that particular site and community rather than being a blended snapshot of the stream as a whole which can be useful for further biomonitoring studies.  
+
+Due to the PCR amplification bias, when using eDNA data, currently it is a presence absence based metric rather than true abundance. This is one of the major limitations of using eDNA, and is a place for further development and research. Even from the presence absence data, we are able to see that the sites are distinctly different from one another, but the ability to integrate abundance into these analysis would be able to understand the spread of ASVs across the sites to know how many of the ASVs are rare occurrences versus a common ASV. Being able to look at ASVs of macroinvertebrates allows us to understand the intraspecific diversity of the macroinvertebate communities which can be used to understand how different abiotic conditions can affect the genetic diversity of communities. 

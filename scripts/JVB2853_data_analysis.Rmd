@@ -185,6 +185,10 @@ Richness_perBasin <- richness_basins %>%
   group_by(Basin) %>%
   summarize(ASV_richness = sum(ESV_richness))
 
+#save richness as RDS for input into report
+saveRDS(Richness, "outputs/tables/Richness.rds")
+saveRDS(Richness_perBasin, "outputs/tables/Richness_perBasin.rds")
+
 ```
 
 
@@ -229,22 +233,6 @@ ggsave(filename = "outputs/images/basin_richness_plot.jpg", plot = basin_richnes
 ```{r}
 ASV_Shan <- ChaoShannon(asvs_wide_simple.t.pa_data)
 ASV_Sim <- ChaoSimpson(asvs_wide_simple.t.pa_data)
-
-
-lowest_id_Shan <- ChaoShannon(lowest_id_cols.t)
-lowest_id_Sim <- ChaoSimpson(lowest_id_cols.t)
-#View(lowest_id_Shan)
-#can use this too
-#output_1 <- iNEXT(BR5_esv_sites, q=c(0,1,2), datatype = "abundance")
-  #so that gives you all 3 at once, with an Observed, an Estimator, and an SE
-  #PLUS all of the extra stuff
-#output_2 <- iNEXT(Bee.t)
-
-lowest_id_cols.t_Rich <- ChaoRichness(lowest_id_cols.t, datatype = "abundance")
-  #Observed here will be the same as the rowSums technique
-
-#Pielou's J using iNEXT
-PJ <- as.data.frame((lowest_id_Shan$Estimator)/log(lowest_id_Sim$Estimator))
 ```
 
 ##graph Simposon and Shannon Diveristy
@@ -366,8 +354,17 @@ PASS_beta <- vegdist(PASS, method = "jaccard", binary = TRUE)
 SNMT_beta <- vegdist(SNMT, method = "jaccard", binary = TRUE)
 WPLP_beta <- vegdist(WPLP, method = "jaccard", binary = TRUE)
 
+#overall beta diversity
+all_beta <- vegdist(asvs_wide_simple, method = "jaccard", binary = TRUE)
+
 #all values are extremely close to or over 0.9 dissimilaarity meaning that the sites are almost entirely unique even within a basin 
 
+beta_list <- list(BLUE = BLUE_beta, ICHA = ICHA_beta, KING = KING_beta,
+                  MAYF = MAYF_beta, PASS = PASS_beta, SNMT = SNMT_beta,
+                  WPLP = WPLP_beta)
+
+#save as rds for report:
+saveRDS(beta_list, "outputs/tables/beta_list.rds")
 ```
 
 ##Nestedness and Turnover
@@ -394,6 +391,7 @@ Macro_Turn <- rbind(BLUE_TN$beta.SIM,ICHA_TN$beta.SIM,KING_TN$beta.SIM,MAYF_TN$b
   #Nestedness = beta.SNE
 Macro_Nest <- rbind(BLUE_TN$beta.SNE,ICHA_TN$beta.SNE,KING_TN$beta.SNE,MAYF_TN$beta.SNE,PASS_TN$beta.SNE,SNMT_TN$beta.SNE,WPLP_TN$beta.SNE)
   colnames(Macro_Nest) <- "Nestedness"
+  
 ```
 
 #Ordination
@@ -412,7 +410,7 @@ asvs_wide_simple_jac.pcoa
 
 ##plot PCoA
 ```{r}
-##Extract PCoA/PCA scores
+##Extract PCoA scores
 scores_df <- as.data.frame(asvs_wide_simple_jac.pcoa$points[, 1:2])
 colnames(scores_df) <- c("PC1", "PC2")
 scores_df$Site <- rownames(scores_df)
@@ -421,12 +419,17 @@ scores_df <- scores_df %>%
   rownames_to_column("Site_ID") %>%
   mutate(Basin = sub("-.*", "", Site_ID))
 
+eig <- asvs_wide_simple_jac.pcoa$eig
+pct <- round(eig / sum(eig[eig > 0]) * 100, 1)
+
 macro_asv_pcoa <- ggplot(scores_df, aes(PC1, PC2, color = Basin)) +
   geom_point(size = 3) +
+  stat_ellipse(aes(group = Basin), linewidth = 0.8, level = 0.95) +
   scale_color_viridis_d(option="mako", direction = -1, end = 0.85) +
   theme_bw() +
-  labs(title = "Macroinvertebrate Community PCoA"
-      ) +
+  labs(title = "Macroinvertebrate Community PCoA",
+       x = paste0("PCoA1 (", pct[1], "%)"),
+       y = paste0("PCoA2 (", pct[2], "%)")) +
         theme(axis.title = element_text(size = 14), 
           legend.position = "right", 
           panel.grid.major.x = element_blank())
