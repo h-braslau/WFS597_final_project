@@ -1,0 +1,46 @@
+---
+title: "wfs_597_finalproject"
+output: html_document
+date: "2026-12-09"
+author: "Hannah Braslau
+---
+
+Introduction 
+
+Question and background:
+This project aims to look at amplicon seqeuence variants (ASVs) of macroinvertbeates across the southern United States to see patterns of intraspecific genetic diversity at streams that face varying levels of drying. Streams were samples using environmental DNA (eDNA) where they were then extracted, metabarcoded, and sent off for sequencing at Jonah Ventures in Boulder, CO. By looking at patterns of ASVs, we are able to see within species distributions of genetic diversity across this drying gradient.  
+
+Data
+This data was collected by members of the StreamCLIMES project March-July of 2022. Samples were collected as eDNA samples before being processed and sent off to Jonah Ventures for seqeuencing and ASV analysis. The ASV read data was then cleaned in the script: JVB2853_dataCleaning.Rmd, to filter out low matched reads and non aquatic taxa. The read data contains the ASVs and the pooled site codes for the different reads. 
+
+Data: source and preparation in R (12 points)
+Full credit: The report says where the data came from (who collected it, when, where, how to get it, and any license or access limits) and describes what it contains. The preparation is done in R scripts, with dplyr and tidyr or equivalent packages, and not by hand in a spreadsheet. Every judgment call (filters, units, merges, dropped samples) is stated and justified in the report and visible in the code.
+Common deductions: An unknown source, edits to the data outside R, or undocumented choices that change the answer.
+
+GitHub repository and version control (14 points)
+Full credit: The repository is public and organized in folders (for example scripts, data, output, and reports). It has a README that says what the project is, which R packages it needs, and the order in which to run the scripts. The .gitignore keeps large or private data out. The commit history shows work over time, with several commits and messages that describe each change. Raw data are either small enough to be committed, or are downloaded by an R script or by instructions in the README.
+Common deductions: One commit that holds everything, a missing README, data that cannot be found, or large files committed.
+
+R code and reproducibility (14 points)
+Full credit: Someone can clone your repository from GitHub, follow the README, and rebuild every result. The R scripts are numbered and run in order from a clean session with no errors. Paths are relative (no C:/Users/... paths), set.seed() comes before anything random, and comments explain why, not what. Each script saves what the next one needs (for example with saveRDS()).
+Common deductions: Absolute paths, manual steps that are not in a script, or scripts that depend on objects left in someone's workspace.
+
+Analysis in R (18 points)
+Full credit: The method fits the question and the data type, and the report says why it was chosen. It is applied correctly, and its assumptions or diagnostics are checked before the result is trusted (for example the stress of an NMDS, residual plots, or sample sizes). If a method fails, you say so and explain why, and you do something sensible.
+Common deductions: A method that does not fit the question, unchecked results, or errors in handling data (units, mismatched rows, double counting).
+
+Figures and tables (10 points)
+Full credit: Figures are made with ggplot2 (or another R package) in a script and saved with ggsave(), not screenshotted. Each figure or table answers part of the question. Axes and legends are readable and labeled with units, every figure has a caption, and each one is discussed in the text.
+Common deductions: Default or cluttered plots, missing labels, or figures that are never mentioned.
+
+Results (6 points)
+Full credit: The main findings are stated in words with the key numbers. They agree with the figures and tables, and they are reported without interpretation or overreach.
+Common deductions: A list of output without findings, or numbers that disagree with the figures.
+
+Discussion and limitations (12 points)
+Full credit: You answer the original question, including "no clear relationship" if that is the result, and say what it could mean. You name at least two limitations that are specific to this project (for example sample size, non-independent samples, confounding, measurement, or data quality). You do not use causal language for a correlation, and you suggest a concrete next step.
+Common deductions: Claims beyond the data, or only generic limitations.
+
+R Markdown report and writing (6 points)
+Full credit: The .Rmd file knits to HTML without errors from the repository as submitted. Both the .Rmd and the HTML are committed. The report is organized in the sections above, numbers in the text come from inline R code where practical, and the writing is clear and concise.
+Common deductions: A report that fails to knit, raw code output in the text, or many errors.

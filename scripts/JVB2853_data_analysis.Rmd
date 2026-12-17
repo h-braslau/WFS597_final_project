@@ -1,0 +1,411 @@
+---
+title: "JV_esvs_dataanalysis"
+output: html_document
+date: "2026-12-09"
+---
+
+#set up  #############################################
+##set Working Directory
+```{r}
+setwd("~/Documents/Documents - Hannah MacBook Air/Penn State/year2/rep_data_sci/final_project")
+```
+
+##Load packages
+```{r}
+library(readr)
+library(tidyverse)
+library(readxl)
+library(dplyr)
+library(worrms)
+library(vegan)
+library(viridis)
+library(iNEXT)
+```
+
+#Import Data  #############################################
+##import cleaned read data from JV2853 that has been filtered for aquatic taxa in the JVB2853_dataCleaning script#########
+```{r}
+aquatic_read_data <- read_csv("outputs/tables/data_cleaning/clean_aquatic_taxa_allprimers.csv")
+```
+
+##filter out rows where PoolID = NA bc these were a pooling error
+```{r}
+aquatic_reads_data <- aquatic_read_data %>%
+                        filter(!is.na(Pool_ID))
+```
+
+##split siteID into 2 rows, one for basin name and one for site number
+```{r}
+#filter out blanks (temporarily so the remaining site ids can be split by character)
+blanks <- c("Blank 1", "Blank 2", "Blank 3", "Blank 4", "Blank 5", "Blank 6")
+
+aquatic_reads_blanks <- aquatic_reads_data %>%
+                          filter(Site_ID %in% blanks)
+
+#split the site ID column on the space so blanks = basin and blank number = site number
+aquatic_reads_blanks <- aquatic_reads_blanks %>%
+  separate_wider_delim(
+  cols = Site_ID,
+  delim = " ",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  )
+
+#anti join the reads table with blanks to remove the blanks from the set
+aquatic_reads_data_noblanks <- anti_join(aquatic_reads_data, aquatic_reads_blanks)
+#sanity check: aquatic_reads_data = 3489, blanks = 10, aquatic_reads_data_noblanks = 3479
+
+#split site id by basin and site number
+aquatic_reads_data_noblanks <- aquatic_reads_data_noblanks %>%
+  separate_wider_delim(
+  cols = Site_ID,
+  delim = "-",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  )
+
+#merge back together blanks and everything else into one dataframe
+aquatic_reads <- full_join(aquatic_reads_data_noblanks, aquatic_reads_blanks)
+
+#SNMT is mixed up in some of the basins as SMNT so rename the mispelt columns
+aquatic_reads <- aquatic_reads %>%
+  mutate(Basin = recode(Basin, "SMNT" = "SNMT"),
+         Site_ID = sub("^SMNT", "SNMT", Site_ID))
+```
+
+##remove contaminates (ASVs that were found in blanks since we can not confidently say that these are true hits in the rest of the samples)
+```{r}
+#blanks are in the aquatic_reads_blanks -> get the ESVID from the blanks and filter aquatic_reads for the ASV not in the blanks
+contaminated_ASV <- c(aquatic_reads_blanks$ESVId)
+
+aquatic_reads <- aquatic_reads %>%
+  filter(!ESVId %in% contaminated_ASV)
+
+```
+
+#Analysis #############################################
+##count the number of ASVs present in each Basin
+```{r}
+#count the number of ESVs
+n_distinct(aquatic_reads$ESVId)
+##2438 ESVs across all the basins
+
+#how many basins are there
+n_distinct(aquatic_reads$Basin)
+##there are 7 basins
+
+#there were 3 primers, want to make sure nothing is double counted across the different primers so summarize the reads across primers which is okay bc I will be doing presence absence analysis not abundance so there is not a concern of things being counted across multiple primers
+
+#remove duplicates across primers by merging into one row if different primers led to the same ESVs at the same sites
+reads_summed <- aquatic_reads %>%
+  distinct() %>%   #remove exact copies first
+  group_by(Site_ID, Pool_ID, ESVId, sequence, Order, Family, Genus, Species, Basin, site_number) %>%
+  summarise(Reads = sum(Reads),
+            n_primers = n_distinct(TestId),
+            primers = paste(sort(unique(TestId)), collapse = ", "),
+            .groups = "drop")
+
+
+ASV_counts <- reads_summed %>%
+  select(ESVId, Order, Family, Genus, Species, Reads, Pool_ID, Basin, site_number, Site_ID)
+
+#count ESVs per basin and ESVS per site
+per_basin_asvs <- ASV_counts %>%
+  group_by(Basin) %>%
+  summarize(n_ASVs = n_distinct(ESVId))
+
+per_site_asvs <- ASV_counts %>%
+  group_by(Site_ID) %>%
+  summarize(n_ASVs = n_distinct(ESVId))
+
+```
+
+#create data frames ###########################################
+```{r}
+#pivot wider 
+#vegan wants only numbers so remove everything but siteID and the values with rownames set to be site_id
+
+asvs_wide_simple <- ASV_counts %>%
+  select(Site_ID, ESVId, Reads) %>%
+  pivot_wider(names_from = ESVId, values_from = Reads, values_fill = 0) %>%
+  column_to_rownames("Site_ID")
+
+#transpose data long for other analyses
+#transpose esvs_wide_simple
+asvs_wide_simple.t <- as.data.frame(t(asvs_wide_simple))    #transposes rows and columns
+
+#dataframe summary:
+#asvs_wide_simple = site as rows, ASVs as columns
+#asvs_wide_simple.t = ASVs as rows, site as columns
+```
+
+##make a presence absence matrix because this is environmental DNA data and abundance can not reliably be calculated
+###use PA data for all analyses
+```{r}
+asvs_wide_simple.pa <- decostand(asvs_wide_simple, method = "pa")
+asvs_wide_simple.t.pa_data <- decostand(asvs_wide_simple.t, method = "pa")
+
+#asvs_wide_simple.pa = site as rows, ASVs as columns - data as PA
+#asvs_wide_simple.t.pa_data = ASVs as rows, site as columns - data as PA
+```
+
+#Alpha Diversity
+
+##raw richness
+```{r}
+#Calculate raw richness
+Richness <- as.data.frame(rowSums(asvs_wide_simple.pa)) %>%
+  rename("ESV_richness" ="rowSums(asvs_wide_simple.pa)") %>%
+  rownames_to_column(var = "site_name")
+
+#which taxa is present in the most number of sites?
+taxaRichness <- as.data.frame(rowSums(asvs_wide_simple.t.pa_data))
+  #filter for taxa which only occur one time
+  single_occurancetaxa <- taxaRichness[rowSums(taxaRichness) < 2, ]
+  
+#which ASVs appear more than 1x
+multi_occurancetaxa <- taxaRichness[rowSums(taxaRichness) > 1, ]
+
+
+```
+
+###add basin name as a column in richness DF by following same steps from earlier
+```{r}
+#split site id by basin and site number
+richness_basins <- Richness %>%
+  separate_wider_delim(
+  cols = site_name,
+  delim = "-",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  )
+
+#richness per basin
+Richness_perBasin <- richness_basins %>%
+  group_by(Basin) %>%
+  summarize(ASV_richness = sum(ESV_richness))
+
+```
+
+
+##plot raw species richness
+```{r}
+#plot richness by site grouped by basin 
+site_richness_plot <- ggplot(richness_basins, aes(x=site_number, y=ESV_richness, fill=ESV_richness)) + 
+  geom_bar(stat = "identity")+
+  facet_wrap(~Basin, scales = "free_x", ncol = 2) +
+  scale_fill_viridis_c(option="mako", direction = -1) +
+  theme_bw() +
+  labs(title = "ASV Richness by Site",
+       x = "Site",
+       y = "ASV richness") +
+        theme(axis.title = element_text(size = 14), 
+          legend.position = "right", 
+          panel.grid.major.x = element_blank())
+
+#export richness plot
+ggsave(filename = "outputs/images/site_richness_plot.jpg", plot = site_richness_plot,
+       height = 6, width = 8)
+
+#plot basin richness
+basin_richness_plot <- ggplot(Richness_perBasin, aes(x = Basin, y = ASV_richness, fill = ASV_richness)) +
+  geom_bar(stat = "identity") +
+  scale_fill_viridis_c(option="mako", direction = -1) +
+  theme_bw()+
+  labs(title = "ASV Richness by Basin",
+       x = "Basin",
+       y = "ASV richness") +
+        theme(axis.title = element_text(size = 14), 
+          legend.position = "none", 
+          panel.grid.major.x = element_blank())
+
+#export basin richness plot
+ggsave(filename = "outputs/images/basin_richness_plot.jpg", plot = basin_richness_plot,
+       height = 6, width = 8)
+
+```
+
+##look at alpha diversity using PA data
+```{r}
+ASV_Shan <- ChaoShannon(asvs_wide_simple.t.pa_data)
+ASV_Sim <- ChaoSimpson(asvs_wide_simple.t.pa_data)
+
+
+lowest_id_Shan <- ChaoShannon(lowest_id_cols.t)
+lowest_id_Sim <- ChaoSimpson(lowest_id_cols.t)
+#View(lowest_id_Shan)
+#can use this too
+#output_1 <- iNEXT(BR5_esv_sites, q=c(0,1,2), datatype = "abundance")
+  #so that gives you all 3 at once, with an Observed, an Estimator, and an SE
+  #PLUS all of the extra stuff
+#output_2 <- iNEXT(Bee.t)
+
+lowest_id_cols.t_Rich <- ChaoRichness(lowest_id_cols.t, datatype = "abundance")
+  #Observed here will be the same as the rowSums technique
+
+#Pielou's J using iNEXT
+PJ <- as.data.frame((lowest_id_Shan$Estimator)/log(lowest_id_Sim$Estimator))
+```
+
+##graph Simposon and Shannon Diveristy
+```{r}
+#Add site and basin info into shannon df
+ASV_Shan_basin_site <- ASV_Shan %>%
+  rownames_to_column("site_name") %>%
+  separate_wider_delim(
+  cols = site_name,
+  delim = "-",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  )
+
+#Add site and basin info into simpson df
+ASV_Sim_basin_site <- ASV_Sim %>%
+  rownames_to_column("site_name") %>%
+  separate_wider_delim(
+  cols = site_name,
+  delim = "-",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  )
+
+#Shannon plot
+shannon_site_plot <- ggplot(ASV_Shan_basin_site, aes(x=site_number, y=Observed, fill=Observed)) + 
+  geom_bar(stat = "identity")+
+  facet_wrap(~Basin, scales = "free_x", ncol = 2) +
+  scale_fill_viridis_c(option="mako", direction = -1) +
+  theme_bw() +
+  labs(title = "Macroinvertebrate Community Shannon Diveristy by Site",
+       x = "Site",
+       y = "Shannon Diveristy") +
+        theme(axis.title = element_text(size = 14), 
+          legend.position = "right", 
+          panel.grid.major.x = element_blank())
+
+#save shannon plot
+ggsave(filename = "outputs/images/shannon_site_plot.jpg", plot = shannon_site_plot,
+       height = 6, width = 8)
+
+#Simpsom
+simpson_site_plot <- ggplot(ASV_Sim_basin_site, aes(x=site_number, y=Observed, fill=Observed)) + 
+  geom_bar(stat = "identity")+
+  facet_wrap(~Basin, scales = "free_x", ncol = 2) +
+  scale_fill_viridis_c(option="mako", direction = -1) +
+  theme_bw() +
+  labs(title = "Macroinvertebrate Community Simpson Diveristy by Site",
+       x = "Site",
+       y = "Simpson Diveristy") +
+        theme(axis.title = element_text(size = 14), 
+          legend.position = "right", 
+          panel.grid.major.x = element_blank())
+
+#save simpson plot
+ggsave(filename = "outputs/images/simpson_site_plot.jpg", plot = simpson_site_plot,
+       height = 6, width = 8)
+```
+
+#create dataframe for each basin for beta diveristy  #############################################
+```{r}
+#add basin and site info into asv_wide_simple (asv_wide)
+asv_wide <- asvs_wide_simple %>%
+  rownames_to_column("site_name") %>%
+  separate_wider_delim(
+  cols = site_name,
+  delim = "-",
+  names = c("Basin", "site_number"),
+  cols_remove = FALSE
+  ) 
+
+#per basin dataframes ONLY WITH SITE AS ROW NAMES AND ASVS AS COLUMNS
+BLUE <- asv_wide %>%
+  filter(Basin == "BLUE") %>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+ICHA <- asv_wide %>%
+  filter(Basin == "ICHA")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+KING <- asv_wide %>%
+  filter(Basin == "KING")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+MAYF <- asv_wide %>%
+  filter(Basin == "MAYF")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+PASS <- asv_wide %>%
+  filter(Basin == "PASS")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+SNMT <- asv_wide %>%
+  filter(Basin == "SNMT")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+WPLP <- asv_wide %>%
+  filter(Basin == "WPLP")%>%
+  select(-Basin, -site_number) %>%
+  column_to_rownames("site_name")
+
+```
+#Beta Diversity 
+
+##Bray_Curtis Dissimilarity between basins
+```{r}
+#using jaccard multiple-site dissimilarity (presence/absence)
+BLUE_beta <- vegdist(BLUE, method = "jaccard", binary = TRUE)
+ICHA_beta <- vegdist(ICHA, method = "jaccard", binary = TRUE)
+KING_beta <- vegdist(KING, method = "jaccard", binary = TRUE)
+MAYF_beta <- vegdist(MAYF, method = "jaccard", binary = TRUE)
+PASS_beta <- vegdist(PASS, method = "jaccard", binary = TRUE)
+SNMT_beta <- vegdist(SNMT, method = "jaccard", binary = TRUE)
+WPLP_beta <- vegdist(WPLP, method = "jaccard", binary = TRUE)
+
+#all values are extremely close to or over 0.9 dissimilaarity meaning that the sites are almost entirely unique even within a basin 
+
+
+```
+
+##Nestedness and Turnover
+```{r}
+#to get Nestedness and Turnover, use P-A data
+BLUE_PA <- replace(BLUE, BLUE > 0, 1)
+ICHA_PA <- replace(ICHA, ICHA > 0, 1)
+KING_PA <- replace(KING, KING > 0, 1)
+MAYF_PA <- replace(MAYF, MAYF > 0, 1)
+PASS_PA <- replace(PASS, PASS > 0, 1)
+SNMT_PA <- replace(SNMT, SNMT > 0, 1)
+WPLP_PA <- replace(WPLP, WPLP > 0, 1)
+
+BLUE_TN <- beta.multi(BLUE_PA, index.family = "sorensen")
+ICHA_TN <- beta.multi(ICHA_PA, index.family = "sorensen")
+KING_TN <- beta.multi(KING_PA, index.family = "sorensen")
+MAYF_TN <- beta.multi(MAYF_PA, index.family = "sorensen")
+PASS_TN <- beta.multi(PASS_PA, index.family = "sorensen")
+SNMT_TN <- beta.multi(SNMT_PA, index.family = "sorensen")
+WPLP_TN <- beta.multi(WPLP_PA, index.family = "sorensen")
+  #Turnover = beta.SIM
+Macro_Turn <- rbind(BLUE_TN$beta.SIM,ICHA_TN$beta.SIM,KING_TN$beta.SIM,MAYF_TN$beta.SIM,PASS_TN$beta.SIM,SNMT_TN$beta.SIM,WPLP_TN$beta.SIM)
+  colnames(Macro_Turn) <- "Turnover"
+  #Nestedness = beta.SNE
+Macro_Nest <- rbind(BLUE_TN$beta.SNE,ICHA_TN$beta.SNE,KING_TN$beta.SNE,MAYF_TN$beta.SNE,PASS_TN$beta.SNE,SNMT_TN$beta.SNE,WPLP_TN$beta.SNE)
+  colnames(Macro_Nest) <- "Nestedness"
+```
+
+
+
+
+#running NMDS
+```{r}
+#running an NMDS
+set.seed(42)
+nmds <- metaMDS(esvs_wide_simple.pa, distance = "jaccard", k = 2, trymax = 100, trace = 0)
+nmds
+
+#NMDS fails bc the sites are very distinct from one another
+```
