@@ -194,7 +194,7 @@ Richness_perBasin <- richness_basins %>%
 site_richness_plot <- ggplot(richness_basins, aes(x=site_number, y=ESV_richness, fill=ESV_richness)) + 
   geom_bar(stat = "identity")+
   facet_wrap(~Basin, scales = "free_x", ncol = 2) +
-  scale_fill_viridis_c(option="mako", direction = -1) +
+  scale_fill_viridis_c(option="mako", direction = -1, end = 0.85) +
   theme_bw() +
   labs(title = "ASV Richness by Site",
        x = "Site",
@@ -210,7 +210,7 @@ ggsave(filename = "outputs/images/site_richness_plot.jpg", plot = site_richness_
 #plot basin richness
 basin_richness_plot <- ggplot(Richness_perBasin, aes(x = Basin, y = ASV_richness, fill = ASV_richness)) +
   geom_bar(stat = "identity") +
-  scale_fill_viridis_c(option="mako", direction = -1) +
+  scale_fill_viridis_c(option="mako", direction = -1, end = 0.85) +
   theme_bw()+
   labs(title = "ASV Richness by Basin",
        x = "Basin",
@@ -273,7 +273,7 @@ ASV_Sim_basin_site <- ASV_Sim %>%
 shannon_site_plot <- ggplot(ASV_Shan_basin_site, aes(x=site_number, y=Observed, fill=Observed)) + 
   geom_bar(stat = "identity")+
   facet_wrap(~Basin, scales = "free_x", ncol = 2) +
-  scale_fill_viridis_c(option="mako", direction = -1) +
+  scale_fill_viridis_c(option="mako", direction = -1, end = 0.85) +
   theme_bw() +
   labs(title = "Macroinvertebrate Community Shannon Diveristy by Site",
        x = "Site",
@@ -290,7 +290,7 @@ ggsave(filename = "outputs/images/shannon_site_plot.jpg", plot = shannon_site_pl
 simpson_site_plot <- ggplot(ASV_Sim_basin_site, aes(x=site_number, y=Observed, fill=Observed)) + 
   geom_bar(stat = "identity")+
   facet_wrap(~Basin, scales = "free_x", ncol = 2) +
-  scale_fill_viridis_c(option="mako", direction = -1) +
+  scale_fill_viridis_c(option="mako", direction = -1, end = 0.85) +
   theme_bw() +
   labs(title = "Macroinvertebrate Community Simpson Diveristy by Site",
        x = "Site",
@@ -355,7 +355,7 @@ WPLP <- asv_wide %>%
 ```
 #Beta Diversity 
 
-##Bray_Curtis Dissimilarity between basins
+##Jaccard Dissimilarity between basins
 ```{r}
 #using jaccard multiple-site dissimilarity (presence/absence)
 BLUE_beta <- vegdist(BLUE, method = "jaccard", binary = TRUE)
@@ -367,7 +367,6 @@ SNMT_beta <- vegdist(SNMT, method = "jaccard", binary = TRUE)
 WPLP_beta <- vegdist(WPLP, method = "jaccard", binary = TRUE)
 
 #all values are extremely close to or over 0.9 dissimilaarity meaning that the sites are almost entirely unique even within a basin 
-
 
 ```
 
@@ -397,8 +396,45 @@ Macro_Nest <- rbind(BLUE_TN$beta.SNE,ICHA_TN$beta.SNE,KING_TN$beta.SNE,MAYF_TN$b
   colnames(Macro_Nest) <- "Nestedness"
 ```
 
+#Ordination
 
+##PCoA
+```{r}
+#start by creating a distance matrix of your choice
+asvs_wide_simple_jac <- vegdist(asvs_wide_simple, method = "jaccard", binary = TRUE)
 
+#run PCoA on distance matrix
+  #k is the number of dimensions for the final ordination
+asvs_wide_simple_jac.pcoa <- cmdscale(asvs_wide_simple_jac, k = 4, eig = TRUE, list. = TRUE)
+asvs_wide_simple_jac.pcoa
+
+```
+
+##plot PCoA
+```{r}
+##Extract PCoA/PCA scores
+scores_df <- as.data.frame(asvs_wide_simple_jac.pcoa$points[, 1:2])
+colnames(scores_df) <- c("PC1", "PC2")
+scores_df$Site <- rownames(scores_df)
+
+scores_df <- scores_df %>%
+  rownames_to_column("Site_ID") %>%
+  mutate(Basin = sub("-.*", "", Site_ID))
+
+macro_asv_pcoa <- ggplot(scores_df, aes(PC1, PC2, color = Basin)) +
+  geom_point(size = 3) +
+  scale_color_viridis_d(option="mako", direction = -1, end = 0.85) +
+  theme_bw() +
+  labs(title = "Macroinvertebrate Community PCoA"
+      ) +
+        theme(axis.title = element_text(size = 14), 
+          legend.position = "right", 
+          panel.grid.major.x = element_blank())
+
+#save pcoa plot
+ggsave(filename = "outputs/images/macro_asv_pcoa.jpg", plot = macro_asv_pcoa,
+       height = 6, width = 8)
+```
 
 #running NMDS
 ```{r}
